@@ -1,0 +1,58 @@
+# macOS
+.DS_Store
+
+# IDE и локальные AI-инструменты
+.idea/
+.claude/
+.agents/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Виртуальные окружения
+.venv/
+venv/
+env/
+
+# Локальные настройки Streamlit и секреты
+.streamlit/secrets.toml
+
+# Датасеты и обученные веса
+# Все датасеты игнорируются, кроме небольшого набора для тестирования.
+/datasets/*
+!/datasets/for_test/
+!/datasets/for_test/**
+/weights/
+/colab_weights/
+*.pt
+*.pth
+*.onnx
+*.engine
+
+# Артефакты обучения и инференса
+/outputs/
+/runs/
+wandb/
+mlruns/
+
+# Временные файлы и архивы
+*.tmp
+*.log
+*.zip
+*.tar
+*.tar.gz
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Локальные медиафайлы, загруженные для проверки
+/project/uploads/
+/project/results/
+
