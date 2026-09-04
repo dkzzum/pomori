@@ -26,14 +26,12 @@ env/
 
 # Датасеты и обученные веса
 # Все датасеты игнорируются, кроме небольшого набора для тестирования.
+datasets+model/*
 /datasets/*
 !/datasets/for_test/
 !/datasets/for_test/**
 /weights/
 /colab_weights/
-*.pt
-*.pth
-*.onnx
 *.engine
 
 # Артефакты обучения и инференса
