@@ -31,12 +31,31 @@ def normalize_image(value: Any) -> Image.Image:
 
 
 def discover_classifier_weights(root: Path | None = None) -> dict[str, Path]:
-    root = root or ROOT / "colab_weights"
-    return {d: root / f"{d}.pt" for d in BINARY_DEFECTS}
+    """Находит комплект бинарных классификаторов в известных каталогах."""
+    candidates = [
+        root,
+        ROOT / "models " / "classifications" / "binary_classif_weights",
+        ROOT / "datasets" / "классификация" / "результаты" / "binary_classif_weights",
+        ROOT / "colab_weights",
+    ]
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        weights = {d: candidate / f"{d}.pt" for d in BINARY_DEFECTS}
+        if all(path.is_file() for path in weights.values()):
+            return weights
+    fallback = root or candidates[1]
+    return {d: fallback / f"{d}.pt" for d in BINARY_DEFECTS}
 
 
 def default_detector_path() -> Path:
-    return ROOT / "colab_weights" / "best.pt"
+    """Возвращает первый найденный вес детектора."""
+    candidates = (
+        ROOT / "models " / "detection" / "yolo11s(169 эпох)" / "weights" / "best.pt",
+        ROOT / "datasets" / "Для детекции" / "результаты" / "detection_best.pt",
+        ROOT / "colab_weights" / "best.pt",
+    )
+    return next((path for path in candidates if path.is_file()), candidates[0])
 
 
 def load_detector(path: str | Path) -> YOLO:
