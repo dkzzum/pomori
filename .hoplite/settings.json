@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "ports": {"preview": 8501, "additional": {}},
+  "scripts": {
+    "setup": {
+      "enabled": true,
+      "command": "python3 -m venv .venv && .venv/bin/pip install --upgrade pip && .venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.12.0 torchvision==0.27.0 && .venv/bin/pip install -r requirements.txt"
+    },
+    "run": {
+      "enabled": true,
+      "command": "YOLO_CONFIG_DIR=.ultralytics .venv/bin/streamlit run project/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true"
+    },
+    "archive": {"enabled": true, "command": null},
+    "check": {"enabled": true, "command": null}
+  },
+  "mcpServers": []
+}

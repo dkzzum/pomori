@@ -21,6 +21,9 @@ htmlcov/
 venv/
 env/
 
+# Локальный конфиг ultralytics (создаётся при запуске приложения)
+.ultralytics/
+
 # Локальные настройки Streamlit и секреты
 .streamlit/secrets.toml
 
