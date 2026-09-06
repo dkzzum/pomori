@@ -25,6 +25,7 @@ from config import (
     select_device,
 )
 import inference as inf
+import report as rep
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv"}
 
@@ -248,3 +249,89 @@ if frames_with_image:
                         st.markdown("\n".join(
                             f"- {DEFECT_LABELS_RU[d]}: `{connection.probabilities[d]:.2f}`"
                             for d in BINARY_DEFECTS))
+
+st.divider()
+st.subheader("Генерация технического отчёта")
+st.caption("Отчёт формируется по шаблону Т2.xlsx с заполнением актов ревизии 1-5, "
+           "заключения и фотоматериалов на основе проведённого анализа.")
+
+with st.form("report_form"):
+    col1, col2 = st.columns(2)
+    with col1:
+        object_number = st.text_input("Номер объекта", value="000000",
+                                      help="Номер объекта для шифра отчёта AR-BS№...")
+        report_date = st.text_input("Дата отчёта", value=rep.date.today().strftime("%d.%m.%Y"),
+                                    help="Формат: ДД.ММ.ГГГГ")
+        customer = st.text_input("Заказчик", value="",
+                                help="Полное наименование организации-заказчика")
+    with col2:
+        address = st.text_input("Адрес объекта", value="",
+                               help="Адрес расположения АМС")
+        manager = st.text_input("Руководитель проекта", value="",
+                               help="ФИО руководителя проекта")
+        make_pdf = st.checkbox("Создать PDF", value=True,
+                              help="Конвертация через LibreOffice или Excel COM")
+
+    generate_button = st.form_submit_button("Сгенерировать отчёт", use_container_width=True)
+
+if generate_button:
+    if not frames_with_image:
+        st.error("Нет обработанных кадров для генерации отчёта. Загрузите изображения и дождитесь завершения анализа.")
+    else:
+        meta = rep.ReportMeta(
+            object_number=object_number,
+            report_date=report_date,
+            customer=customer,
+            address=address,
+            manager=manager,
+        )
+
+        with st.spinner("Генерация отчёта..."):
+            try:
+                outcome = rep.generate_report(
+                    results=frames_with_image,
+                    meta=meta,
+                    make_pdf=make_pdf,
+                    bolts_enabled=run_bolts,
+                    coating_enabled=run_coating,
+                )
+
+                st.success("✅ Отчёт успешно сгенерирован!")
+
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    st.metric("Шифр", meta.cipher)
+                with col2:
+                    st.metric("Фотографий", outcome.photo_count)
+                with col3:
+                    st.metric("Формат", "XLSX + PDF" if outcome.pdf else "XLSX")
+
+                if outcome.warnings:
+                    for warning in outcome.warnings:
+                        st.warning(warning)
+
+                st.markdown("**Файлы:**")
+                with open(outcome.xlsx, "rb") as f:
+                    st.download_button(
+                        f"📥 Скачать {outcome.xlsx.name}",
+                        data=f.read(),
+                        file_name=outcome.xlsx.name,
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    )
+
+                if outcome.pdf and outcome.pdf.is_file():
+                    with open(outcome.pdf, "rb") as f:
+                        st.download_button(
+                            f"📥 Скачать {outcome.pdf.name}",
+                            data=f.read(),
+                            file_name=outcome.pdf.name,
+                            mime="application/pdf",
+                        )
+
+                st.info(f"Файлы сохранены в: `{outcome.xlsx.parent}`")
+
+            except Exception as exc:
+                st.error(f"❌ Ошибка при генерации отчёта: {exc}")
+                import traceback
+                with st.expander("Подробности ошибки"):
+                    st.code(traceback.format_exc())

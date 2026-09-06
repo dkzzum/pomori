@@ -388,7 +388,9 @@ def coating_share_overall(results: Iterable[FrameResult]) -> float:
 
 def _font(size: int) -> ImageFont.ImageFont:
     for path in ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                 "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"):
+                 "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                 "C:/Windows/Fonts/arial.ttf",
+                 "C:/Windows/Fonts/segoeui.ttf"):
         try:
             return ImageFont.truetype(path, size)
         except OSError:
