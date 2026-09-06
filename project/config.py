@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 DETECTOR_WEIGHTS = ROOT / "models" / "detection" / "yolo11s(169 эпох)" / "weights" / "best.pt"
 CLASSIFIER_DIR = ROOT / "models" / "classifications" / "binary_classif_weights"
+SEGMENTER_WEIGHTS = ROOT / "models" / "segmentation" / "yolo26s-seg(128 эпох)" / "weights" / "best.pt"
 
 BINARY_DEFECTS = [
     "bolt_corrosion",
@@ -44,6 +45,13 @@ DET_CONF = 0.35
 DET_IOU = 0.7
 DET_IMGSZ = 640
 CLS_IMGSZ = 640
+
+# Сегментация ЛКП: один класс «повреждение лкп», обучалась на imgsz=960.
+# F1-оптимум маски на валидации — 0.35 при conf 0.233.
+SEG_CONF = 0.25
+SEG_IOU = 0.7
+SEG_IMGSZ = 960
+SEG_CLASS_LABEL_RU = "Повреждение ЛКП"
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 

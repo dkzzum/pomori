@@ -22,6 +22,10 @@ from config import (
     DET_IMGSZ,
     DET_IOU,
     DETECTOR_WEIGHTS,
+    SEG_CONF,
+    SEG_IMGSZ,
+    SEG_IOU,
+    SEGMENTER_WEIGHTS,
     select_device,
 )
 from compat import AlbumentationsTransform, register_custom_classes
@@ -29,6 +33,7 @@ from compat import AlbumentationsTransform, register_custom_classes
 COLOR_NORMAL = (56, 200, 96)
 COLOR_DEFECT = (255, 56, 56)
 COLOR_MISSING_BOLT = (255, 170, 0)
+COLOR_COATING = (0, 140, 255)
 
 
 @dataclass
@@ -63,6 +68,17 @@ class Connection:
 
 
 @dataclass
+class CoatingArea:
+    """Один очаг повреждения ЛКП, найденный сегментацией."""
+
+    index: int
+    box: tuple[int, int, int, int]
+    conf: float
+    area_share: float
+    mask: np.ndarray | None = None
+
+
+@dataclass
 class FrameResult:
     """Результат по одному кадру."""
 
@@ -71,6 +87,8 @@ class FrameResult:
     source: str = ""
     frame_number: int | None = None
     time_sec: float | None = None
+    coating: list[CoatingArea] = field(default_factory=list)
+    coating_share: float = 0.0
 
     @property
     def defective(self) -> list[Connection]:
@@ -121,6 +139,15 @@ def load_classifiers(paths: dict[str, str | Path] | None = None,
     return models
 
 
+def load_segmenter(path: str | Path | None = None, device: str | None = None) -> YOLO:
+    weights = Path(path) if path else SEGMENTER_WEIGHTS
+    if not weights.is_file():
+        raise FileNotFoundError(f"Веса сегментации не найдены: {weights}")
+    model = YOLO(str(weights))
+    model.to(device or select_device())
+    return model
+
+
 def positive_index(model: YOLO, defect: str) -> int:
     """Индекс позитивного класса: у части весов порядок классов инвертирован."""
     names = dict(getattr(model, "names", None) or {})
@@ -167,53 +194,117 @@ def classify_crop(classifiers: dict[str, YOLO], crop: Image.Image,
     return fired, probabilities
 
 
+def _polygon_shares(polygons: list[np.ndarray], size: tuple[int, int],
+                    canvas_side: int = 640) -> tuple[list[float], float]:
+    """Доли площади кадра для каждого полигона и для их объединения.
+
+    Растеризуем на уменьшенном холсте: маски в полном разрешении 24 Мп
+    занимают сотни МБ на инстанс и не нужны для оценки площади.
+    """
+    width, height = size
+    scale = canvas_side / max(width, height, 1)
+    canvas_w, canvas_h = max(1, round(width * scale)), max(1, round(height * scale))
+    union = Image.new("L", (canvas_w, canvas_h), 0)
+    union_draw = ImageDraw.Draw(union)
+    shares = []
+    for polygon in polygons:
+        points = [(float(x) * scale, float(y) * scale) for x, y in polygon]
+        if len(points) < 3:
+            shares.append(0.0)
+            continue
+        single = Image.new("L", (canvas_w, canvas_h), 0)
+        ImageDraw.Draw(single).polygon(points, fill=1)
+        shares.append(float(np.asarray(single).mean()))
+        union_draw.polygon(points, fill=1)
+    return shares, float(np.asarray(union).mean())
+
+
+def segment_coating(image: Any, segmenter: YOLO, conf: float = SEG_CONF,
+                    keep_masks: bool = True) -> tuple[list[CoatingArea], float]:
+    """Сегментация повреждений ЛКП и коррозии на полном кадре."""
+    frame = load_image(image)
+    result = segmenter.predict(source=frame, conf=conf, iou=SEG_IOU,
+                               imgsz=SEG_IMGSZ, verbose=False)[0]
+    if result.masks is None or len(result.masks) == 0:
+        return [], 0.0
+    polygons = [np.asarray(p, dtype=np.float32) for p in result.masks.xy]
+    shares, union_share = _polygon_shares(polygons, frame.size)
+    areas = []
+    for index, (polygon, share) in enumerate(zip(polygons, shares), start=1):
+        if len(polygon) < 3:
+            continue
+        x1, y1 = polygon.min(axis=0)
+        x2, y2 = polygon.max(axis=0)
+        confidence = (float(result.boxes.conf[index - 1])
+                      if result.boxes is not None and len(result.boxes) >= index else 0.0)
+        areas.append(CoatingArea(
+            index=index,
+            box=(int(x1), int(y1), int(x2), int(y2)),
+            conf=confidence,
+            area_share=share,
+            mask=polygon if keep_masks else None,
+        ))
+    areas.sort(key=lambda area: area.area_share, reverse=True)
+    for position, area in enumerate(areas, start=1):
+        area.index = position
+    return areas, union_share
+
+
 def analyze_image(image: Any, detector: YOLO, classifiers: dict[str, YOLO],
                   det_conf: float = DET_CONF,
                   thresholds: dict[str, float] | None = None,
                   source: str = "",
-                  keep_crops: bool = True) -> FrameResult:
-    """Детекция на полном кадре и классификация каждого найденного соединения."""
+                  keep_crops: bool = True,
+                  segmenter: YOLO | None = None,
+                  seg_conf: float = SEG_CONF) -> FrameResult:
+    """Детекция на полном кадре, классификация соединений и сегментация ЛКП."""
     frame = load_image(image)
     result = detector.predict(source=frame, conf=det_conf, iou=DET_IOU,
                               imgsz=DET_IMGSZ, verbose=False)[0]
     boxes = result.boxes
     connections: list[Connection] = []
-    if boxes is None or len(boxes) == 0:
-        return FrameResult(image=frame, connections=connections, source=source)
+    if boxes is not None and len(boxes) > 0:
+        width, height = frame.size
+        for index, box in enumerate(boxes, start=1):
+            x1, y1, x2, y2 = box.xyxy[0].tolist()
+            coords = (
+                max(0, int(x1)),
+                max(0, int(y1)),
+                min(width, int(x2)),
+                min(height, int(y2)),
+            )
+            if coords[2] <= coords[0] or coords[3] <= coords[1]:
+                continue
+            det_class = int(box.cls[0])
+            crop = frame.crop(coords)
+            connection = Connection(
+                index=index,
+                box=coords,
+                det_conf=float(box.conf[0]),
+                det_class=det_class,
+                crop=crop if keep_crops else None,
+            )
+            # Класс 1 — уже готовый вердикт «болт отсутствует», кроп на дефектоскопию не идёт.
+            if det_class == DET_CLASS_CONNECTION:
+                connection.fired, connection.probabilities = classify_crop(
+                    classifiers, crop, thresholds)
+            connections.append(connection)
 
-    width, height = frame.size
-    for index, box in enumerate(boxes, start=1):
-        x1, y1, x2, y2 = box.xyxy[0].tolist()
-        coords = (
-            max(0, int(x1)),
-            max(0, int(y1)),
-            min(width, int(x2)),
-            min(height, int(y2)),
-        )
-        if coords[2] <= coords[0] or coords[3] <= coords[1]:
-            continue
-        det_class = int(box.cls[0])
-        crop = frame.crop(coords)
-        connection = Connection(
-            index=index,
-            box=coords,
-            det_conf=float(box.conf[0]),
-            det_class=det_class,
-            crop=crop if keep_crops else None,
-        )
-        # Класс 1 — уже готовый вердикт «болт отсутствует», кроп на дефектоскопию не идёт.
-        if det_class == DET_CLASS_CONNECTION:
-            connection.fired, connection.probabilities = classify_crop(
-                classifiers, crop, thresholds)
-        connections.append(connection)
-    return FrameResult(image=frame, connections=connections, source=source)
+    frame_result = FrameResult(image=frame, connections=connections, source=source)
+    # Ветка ЛКП независима от детекции: очаги коррозии есть и без соединений в кадре.
+    if segmenter is not None:
+        frame_result.coating, frame_result.coating_share = segment_coating(
+            frame, segmenter, seg_conf, keep_masks=keep_crops)
+    return frame_result
 
 
 def analyze_batch(images: Iterable[Any], detector: YOLO, classifiers: dict[str, YOLO],
                   det_conf: float = DET_CONF,
                   thresholds: dict[str, float] | None = None,
                   keep_crops: bool = True,
-                  progress=None) -> list[FrameResult]:
+                  progress=None,
+                  segmenter: YOLO | None = None,
+                  seg_conf: float = SEG_CONF) -> list[FrameResult]:
     """Последовательная обработка пачки изображений."""
     items = list(images)
     results = []
@@ -221,7 +312,8 @@ def analyze_batch(images: Iterable[Any], detector: YOLO, classifiers: dict[str, 
         name = getattr(item, "name", None) or (str(item) if isinstance(item, (str, Path)) else "")
         results.append(analyze_image(item, detector, classifiers, det_conf,
                                      thresholds, source=Path(name).name if name else "",
-                                     keep_crops=keep_crops))
+                                     keep_crops=keep_crops, segmenter=segmenter,
+                                     seg_conf=seg_conf))
         if progress is not None:
             progress(position / len(items))
     return results
@@ -248,12 +340,33 @@ def rows_from_results(results: Iterable[FrameResult]) -> list[dict[str, Any]]:
     return rows
 
 
+def coating_rows(results: Iterable[FrameResult]) -> list[dict[str, Any]]:
+    """Ведомость по очагам повреждения ЛКП."""
+    rows = []
+    for result in results:
+        for area in result.coating:
+            row: dict[str, Any] = {"файл": result.source, "очаг": area.index}
+            if result.frame_number is not None:
+                row["кадр"] = result.frame_number
+                row["время, с"] = result.time_sec
+            x1, y1, x2, y2 = area.box
+            row |= {
+                "conf": round(area.conf, 3),
+                "площадь, % кадра": round(area.area_share * 100, 3),
+                "x1": x1, "y1": y1, "x2": x2, "y2": y2,
+            }
+            rows.append(row)
+    return rows
+
+
 def summarize(results: Iterable[FrameResult]) -> dict[str, int]:
     """Сводка по дефектам: соединение с двумя дефектами попадает в оба счётчика."""
     summary = {defect: 0 for defect in BINARY_DEFECTS}
     summary["missing_bolt"] = 0
     summary["normal"] = 0
+    summary["coating"] = 0
     for result in results:
+        summary["coating"] += len(result.coating)
         for connection in result.connections:
             if connection.is_missing_bolt:
                 summary["missing_bolt"] += 1
@@ -263,6 +376,14 @@ def summarize(results: Iterable[FrameResult]) -> dict[str, int]:
                 for defect, _ in connection.fired:
                     summary[defect] += 1
     return summary
+
+
+def coating_share_overall(results: Iterable[FrameResult]) -> float:
+    """Средняя по кадрам доля площади, занятая повреждениями ЛКП."""
+    frames = list(results)
+    if not frames:
+        return 0.0
+    return sum(frame.coating_share for frame in frames) / len(frames)
 
 
 def _font(size: int) -> ImageFont.ImageFont:
@@ -275,27 +396,72 @@ def _font(size: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
-def annotate(result: FrameResult) -> Image.Image:
-    """Рисует боксы: зелёный — норма, красный — дефект, оранжевый — нет болта."""
+def annotate(result: FrameResult, show_connections: bool = True,
+             show_coating: bool = True, coating_labels: int = 5) -> Image.Image:
+    """Боксы соединений (зелёный/красный/оранжевый) и заливка очагов ЛКП.
+
+    Подписываются только `coating_labels` крупнейших очагов: мелких срабатываний
+    бывают десятки и их подписи перекрывают кадр.
+    """
     image = result.image.copy()
-    draw = ImageDraw.Draw(image)
     width = max(image.size)
     line = max(2, round(width / 500))
     font = _font(max(14, round(width / 60)))
-    for connection in result.connections:
-        if connection.is_missing_bolt:
-            color = COLOR_MISSING_BOLT
-        elif connection.fired:
-            color = COLOR_DEFECT
-        else:
-            color = COLOR_NORMAL
-        x1, y1, x2, y2 = connection.box
-        draw.rectangle([x1, y1, x2, y2], outline=color, width=line)
-        label = f"#{connection.index} {connection.verdict_ru}"
-        box = draw.textbbox((0, 0), label, font=font)
-        text_w, text_h = box[2] - box[0], box[3] - box[1]
-        tx = min(x1, image.size[0] - text_w - 6)
-        ty = max(0, y1 - text_h - 6)
-        draw.rectangle([tx, ty, tx + text_w + 6, ty + text_h + 6], fill=color)
-        draw.text((tx + 3, ty + 2), label, fill=(255, 255, 255), font=font)
+
+    if show_coating and result.coating:
+        # Полупрозрачная заливка отдельным слоем: рисовать по RGB нельзя, нужен альфа-канал.
+        overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+        overlay_draw = ImageDraw.Draw(overlay)
+        for area in result.coating:
+            if area.mask is None or len(area.mask) < 3:
+                continue
+            points = [(float(x), float(y)) for x, y in area.mask]
+            overlay_draw.polygon(points, fill=COLOR_COATING + (90,),
+                                 outline=COLOR_COATING + (255,), width=line)
+        image = Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
+
+    draw = ImageDraw.Draw(image)
+    occupied: list[tuple[int, int, int, int]] = []
+    if show_coating:
+        for area in result.coating[:max(0, coating_labels)]:
+            label = f"ЛКП #{area.index} {area.area_share * 100:.2f}%"
+            _draw_label(draw, area.box, label, COLOR_COATING, font, image.size[0], occupied)
+
+    if show_connections:
+        for connection in result.connections:
+            if connection.is_missing_bolt:
+                color = COLOR_MISSING_BOLT
+            elif connection.fired:
+                color = COLOR_DEFECT
+            else:
+                color = COLOR_NORMAL
+            x1, y1, x2, y2 = connection.box
+            draw.rectangle([x1, y1, x2, y2], outline=color, width=line)
+            _draw_label(draw, connection.box, f"#{connection.index} {connection.verdict_ru}",
+                        color, font, image.size[0], occupied)
     return image
+
+
+def _draw_label(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], text: str,
+                color: tuple[int, int, int], font, image_width: int,
+                occupied: list[tuple[int, int, int, int]] | None = None) -> None:
+    x1, y1, _, y2 = box
+    bounds = draw.textbbox((0, 0), text, font=font)
+    text_w, text_h = bounds[2] - bounds[0], bounds[3] - bounds[1]
+    tx = min(x1, max(0, image_width - text_w - 6))
+    # Над боксом места нет — уводим подпись внутрь, иначе подписи объектов
+    # у верхней кромки кадра склеиваются в одну строку.
+    ty = y1 - text_h - 6 if y1 - text_h - 6 >= 0 else y1 + 2
+    if occupied is not None:
+        step = text_h + 8
+        # Сдвигаем вниз, пока подпись перекрывает уже нарисованную; в плотных
+        # кадрах очаги ЛКП стоят вплотную и подписи иначе накладываются.
+        for _ in range(6):
+            rect = (tx, ty, tx + text_w + 6, ty + text_h + 6)
+            if not any(rect[0] < o[2] and o[0] < rect[2]
+                       and rect[1] < o[3] and o[1] < rect[3] for o in occupied):
+                break
+            ty += step
+        occupied.append((tx, ty, tx + text_w + 6, ty + text_h + 6))
+    draw.rectangle([tx, ty, tx + text_w + 6, ty + text_h + 6], fill=color)
+    draw.text((tx + 3, ty + 2), text, fill=(255, 255, 255), font=font)
