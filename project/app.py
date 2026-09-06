@@ -19,6 +19,7 @@ from config import (
     DET_CONF,
     DETECTOR_WEIGHTS,
     IMAGE_EXTENSIONS,
+    SEG_BOLT_MARGIN_PX,
     SEG_CLASS_LABEL_RU,
     SEG_CONF,
     SEGMENTER_WEIGHTS,
@@ -66,6 +67,10 @@ with st.sidebar:
                          help="F1-оптимум детектора на валидации — около 0.37")
     seg_conf = st.slider("Порог сегментации ЛКП", 0.05, 0.95, SEG_CONF, 0.05,
                          help="F1-оптимум маски на валидации — 0.35 при conf 0.233")
+    bolt_margin = int(st.number_input(
+        "Отступ вокруг болта, px", 0, 300, SEG_BOLT_MARGIN_PX, 5,
+        help="Зона соединения плюс этот отступ вычитается из масок ЛКП: "
+             "коррозию самого крепежа оценивают классификаторы"))
     thresholds = {
         defect: st.slider(f"{DEFECT_LABELS_RU[defect]} ({defect})", 0.05, 0.99,
                           float(BINARY_THRESHOLDS[defect]), 0.01)
@@ -128,7 +133,7 @@ if images:
 
     results += inf.analyze_batch(images, detector, classifiers, effective_det_conf,
                                  thresholds, progress=report, segmenter=segmenter,
-                                 seg_conf=seg_conf)
+                                 seg_conf=seg_conf, bolt_margin=bolt_margin)
     bar.empty()
 
 if videos:
@@ -151,7 +156,8 @@ if videos:
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 result = inf.analyze_image(rgb, detector, classifiers, effective_det_conf,
                                            thresholds, source=video.name, keep_crops=False,
-                                           segmenter=segmenter, seg_conf=seg_conf)
+                                           segmenter=segmenter, seg_conf=seg_conf,
+                                           bolt_margin=bolt_margin)
                 result.frame_number = number
                 result.time_sec = round(number / fps, 2) if fps else None
                 results.append(result)

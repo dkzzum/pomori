@@ -22,7 +22,9 @@ from config import (
     DET_IMGSZ,
     DET_IOU,
     DETECTOR_WEIGHTS,
+    SEG_CANVAS_SIDE,
     SEG_CONF,
+    SEG_BOLT_MARGIN_PX,
     SEG_IMGSZ,
     SEG_IOU,
     SEGMENTER_WEIGHTS,
@@ -89,6 +91,7 @@ class FrameResult:
     time_sec: float | None = None
     coating: list[CoatingArea] = field(default_factory=list)
     coating_share: float = 0.0
+    excluded_boxes: list[tuple[int, int, int, int]] = field(default_factory=list)
 
     @property
     def defective(self) -> list[Connection]:
@@ -195,17 +198,27 @@ def classify_crop(classifiers: dict[str, YOLO], crop: Image.Image,
 
 
 def _polygon_shares(polygons: list[np.ndarray], size: tuple[int, int],
-                    canvas_side: int = 640) -> tuple[list[float], float]:
+                    exclude: list[tuple[int, int, int, int]] | None = None,
+                    canvas_side: int = SEG_CANVAS_SIDE) -> tuple[list[float], float]:
     """Доли площади кадра для каждого полигона и для их объединения.
 
     Растеризуем на уменьшенном холсте: маски в полном разрешении 24 Мп
     занимают сотни МБ на инстанс и не нужны для оценки площади.
+    Прямоугольники `exclude` вычитаются из масок.
     """
     width, height = size
     scale = canvas_side / max(width, height, 1)
     canvas_w, canvas_h = max(1, round(width * scale)), max(1, round(height * scale))
-    union = Image.new("L", (canvas_w, canvas_h), 0)
-    union_draw = ImageDraw.Draw(union)
+
+    blocked = None
+    if exclude:
+        blocked = Image.new("L", (canvas_w, canvas_h), 0)
+        blocked_draw = ImageDraw.Draw(blocked)
+        for x1, y1, x2, y2 in exclude:
+            blocked_draw.rectangle([x1 * scale, y1 * scale, x2 * scale, y2 * scale], fill=1)
+        blocked = np.asarray(blocked, dtype=bool)
+
+    union = np.zeros((canvas_h, canvas_w), dtype=bool)
     shares = []
     for polygon in polygons:
         points = [(float(x) * scale, float(y) * scale) for x, y in polygon]
@@ -214,13 +227,34 @@ def _polygon_shares(polygons: list[np.ndarray], size: tuple[int, int],
             continue
         single = Image.new("L", (canvas_w, canvas_h), 0)
         ImageDraw.Draw(single).polygon(points, fill=1)
-        shares.append(float(np.asarray(single).mean()))
-        union_draw.polygon(points, fill=1)
-    return shares, float(np.asarray(union).mean())
+        raster = np.asarray(single, dtype=bool)
+        if blocked is not None:
+            raster = raster & ~blocked
+        shares.append(float(raster.mean()))
+        union |= raster
+    return shares, float(union.mean())
+
+
+def bolt_exclusion_boxes(connections: Iterable[Connection], size: tuple[int, int],
+                         margin: int = SEG_BOLT_MARGIN_PX) -> list[tuple[int, int, int, int]]:
+    """Боксы соединений, расширенные на отступ, — зоны, где ЛКП не оценивается."""
+    width, height = size
+    boxes = []
+    for connection in connections:
+        x1, y1, x2, y2 = connection.box
+        boxes.append((
+            max(0, x1 - margin),
+            max(0, y1 - margin),
+            min(width, x2 + margin),
+            min(height, y2 + margin),
+        ))
+    return boxes
 
 
 def segment_coating(image: Any, segmenter: YOLO, conf: float = SEG_CONF,
-                    keep_masks: bool = True) -> tuple[list[CoatingArea], float]:
+                    keep_masks: bool = True,
+                    exclude: list[tuple[int, int, int, int]] | None = None
+                    ) -> tuple[list[CoatingArea], float]:
     """Сегментация повреждений ЛКП и коррозии на полном кадре."""
     frame = load_image(image)
     result = segmenter.predict(source=frame, conf=conf, iou=SEG_IOU,
@@ -228,10 +262,12 @@ def segment_coating(image: Any, segmenter: YOLO, conf: float = SEG_CONF,
     if result.masks is None or len(result.masks) == 0:
         return [], 0.0
     polygons = [np.asarray(p, dtype=np.float32) for p in result.masks.xy]
-    shares, union_share = _polygon_shares(polygons, frame.size)
+    shares, union_share = _polygon_shares(polygons, frame.size, exclude)
     areas = []
     for index, (polygon, share) in enumerate(zip(polygons, shares), start=1):
-        if len(polygon) < 3:
+        # Очаг целиком лёг в зону крепежа — это коррозия болта, её оценивают
+        # классификаторы, а не эта ветка.
+        if len(polygon) < 3 or share <= 0.0:
             continue
         x1, y1 = polygon.min(axis=0)
         x2, y2 = polygon.max(axis=0)
@@ -256,7 +292,8 @@ def analyze_image(image: Any, detector: YOLO, classifiers: dict[str, YOLO],
                   source: str = "",
                   keep_crops: bool = True,
                   segmenter: YOLO | None = None,
-                  seg_conf: float = SEG_CONF) -> FrameResult:
+                  seg_conf: float = SEG_CONF,
+                  bolt_margin: int = SEG_BOLT_MARGIN_PX) -> FrameResult:
     """Детекция на полном кадре, классификация соединений и сегментация ЛКП."""
     frame = load_image(image)
     result = detector.predict(source=frame, conf=det_conf, iou=DET_IOU,
@@ -292,9 +329,13 @@ def analyze_image(image: Any, detector: YOLO, classifiers: dict[str, YOLO],
 
     frame_result = FrameResult(image=frame, connections=connections, source=source)
     # Ветка ЛКП независима от детекции: очаги коррозии есть и без соединений в кадре.
+    # Но зоны самих соединений вычитаются — коррозию крепежа оценивают
+    # классификаторы, иначе один дефект попал бы в отчёт дважды.
     if segmenter is not None:
+        exclude = bolt_exclusion_boxes(connections, frame.size, bolt_margin)
+        frame_result.excluded_boxes = exclude
         frame_result.coating, frame_result.coating_share = segment_coating(
-            frame, segmenter, seg_conf, keep_masks=keep_crops)
+            frame, segmenter, seg_conf, keep_masks=keep_crops, exclude=exclude)
     return frame_result
 
 
@@ -304,7 +345,8 @@ def analyze_batch(images: Iterable[Any], detector: YOLO, classifiers: dict[str, 
                   keep_crops: bool = True,
                   progress=None,
                   segmenter: YOLO | None = None,
-                  seg_conf: float = SEG_CONF) -> list[FrameResult]:
+                  seg_conf: float = SEG_CONF,
+                  bolt_margin: int = SEG_BOLT_MARGIN_PX) -> list[FrameResult]:
     """Последовательная обработка пачки изображений."""
     items = list(images)
     results = []
@@ -313,7 +355,7 @@ def analyze_batch(images: Iterable[Any], detector: YOLO, classifiers: dict[str, 
         results.append(analyze_image(item, detector, classifiers, det_conf,
                                      thresholds, source=Path(name).name if name else "",
                                      keep_crops=keep_crops, segmenter=segmenter,
-                                     seg_conf=seg_conf))
+                                     seg_conf=seg_conf, bolt_margin=bolt_margin))
         if progress is not None:
             progress(position / len(items))
     return results
@@ -418,6 +460,10 @@ def annotate(result: FrameResult, show_connections: bool = True,
             points = [(float(x), float(y)) for x, y in area.mask]
             overlay_draw.polygon(points, fill=COLOR_COATING + (90,),
                                  outline=COLOR_COATING + (255,), width=line)
+        # Заливка стирается в зонах крепежа, чтобы картинка совпадала с площадью
+        # в ведомости: там ЛКП не оценивается.
+        for box in result.excluded_boxes:
+            overlay_draw.rectangle(list(box), fill=(0, 0, 0, 0))
         image = Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
 
     draw = ImageDraw.Draw(image)
