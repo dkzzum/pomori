@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DETECTOR_WEIGHTS = ROOT / "models" / "detection" / "yolo11s(169 эпох)" / "weights" / "best.pt"
 CLASSIFIER_DIR = ROOT / "models" / "classifications" / "binary_classif_weights"
 SEGMENTER_WEIGHTS = ROOT / "models" / "segmentation" / "yolo26s-seg(128 эпох)" / "weights" / "best.pt"
+REPORT_TEMPLATE_DIR = ROOT / "Отчеты" / "Шаблоны"
 
 BINARY_DEFECTS = [
     "bolt_corrosion",

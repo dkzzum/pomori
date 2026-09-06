@@ -19,6 +19,7 @@ from config import (
     DET_CONF,
     DETECTOR_WEIGHTS,
     IMAGE_EXTENSIONS,
+    REPORT_TEMPLATE_DIR,
     SEG_BOLT_MARGIN_PX,
     SEG_CLASS_LABEL_RU,
     SEG_CONF,
@@ -26,6 +27,7 @@ from config import (
     select_device,
 )
 import inference as inf
+import reporting as rep
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv"}
 
@@ -192,7 +194,8 @@ by_defect = pd.DataFrame(
 )
 st.dataframe(by_defect, width="stretch", hide_index=True)
 
-bolts_tab, coating_tab = st.tabs(["Болтовые соединения", "Повреждения ЛКП"])
+bolts_tab, coating_tab, report_tab = st.tabs(
+    ["Болтовые соединения", "Повреждения ЛКП", "Отчёт оператора"])
 
 with bolts_tab:
     if not run_bolts:
@@ -219,6 +222,45 @@ with coating_tab:
                    "поверхности: без телеметрии и масштаба перевести её в м² нельзя.")
     else:
         st.warning("Повреждения ЛКП не найдены — снизьте порог сегментации.")
+
+with report_tab:
+    available = {key: tpl for key, tpl in rep.TEMPLATES.items() if tpl.available}
+    if not available:
+        st.error(f"Шаблоны не найдены в `{REPORT_TEMPLATE_DIR}`.")
+    else:
+        choice = st.selectbox("Шаблон оператора", list(available),
+                              format_func=lambda key: available[key].title)
+        template = available[choice]
+
+        st.caption("Каскад заполняет разделы по болтовым соединениям, ЛКП и выводы. "
+                   "Остальные листы шаблона остаются как есть — их заполняет инженер.")
+
+        st.markdown("**Что попадёт в отчёт**")
+        st.dataframe(pd.DataFrame(rep.summary_rows(results)),
+                     width="stretch", hide_index=True)
+
+        st.markdown("**Реквизиты объекта**")
+        header: dict[str, str] = {}
+        columns = st.columns(2)
+        for position, spec in enumerate(template.fields):
+            with columns[position % 2]:
+                header[spec.key] = st.text_input(spec.label, spec.default,
+                                                 key=f"{choice}_{spec.key}")
+
+        values = rep.build_values(template, header, results)
+        try:
+            blob = rep.render(template, values)
+        except Exception as exc:
+            st.error(f"Не удалось заполнить шаблон: {exc}")
+        else:
+            station = (header.get("bs") or header.get("code") or "отчет").strip()
+            safe = "".join(c for c in station if c.isalnum() or c in "-_") or "отчет"
+            st.download_button(f"Скачать {template.title} (XLSX)", blob,
+                               file_name=f"{choice}_{safe}.xlsx",
+                               mime=("application/vnd.openxmlformats-officedocument"
+                                     ".spreadsheetml.sheet"))
+            st.caption("Изображения, формулы и оформление шаблона сохраняются: "
+                       "правятся только ячейки заполняемых разделов.")
 
 frames_with_image = [r for r in results if r.frame_number is None]
 if frames_with_image:
