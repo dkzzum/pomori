@@ -33,10 +33,17 @@ from openpyxl.drawing.spreadsheet_drawing import (
 from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils.units import pixels_to_EMU
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from config import BINARY_DEFECTS, DEFECT_LABELS_RU
-from inference import CoatingArea, FrameResult, annotate
+from inference import (
+    CoatingArea,
+    FrameResult,
+    annotate,
+    COLOR_DEFECT,
+    COLOR_MISSING_BOLT,
+    COLOR_NORMAL,
+)
 
 warnings.filterwarnings("ignore", module="openpyxl")
 
@@ -48,10 +55,10 @@ COMPANY_HEADER = ('Общество с ограниченной ответств
                   "163016, г. Архангельск, ул. Октябрьская, д.3, стр.7, каб.1")
 
 EMU_PER_PX = 9525
-PHOTO_BOX = (900, 1100)         # бокс фото на листе, px (увеличено для 1 фото)
-PHOTOS_PER_SHEET = 1            # по 1 фото на лист, как в примерах
-PHOTO_COLUMN_WIDTH = 80         # ширина колонки с фото, единицы Excel (расширена)
-OVERVIEW_MAX_SIDE = 1200        # даунскейл кадра перед вставкой (увеличено)
+PHOTO_BOX = (450, 350)          # бокс фото на листе, px (для 6 фото на странице)
+PHOTOS_PER_SHEET = 6            # по 6 фото на лист
+PHOTO_COLUMN_WIDTH = 40         # ширина колонки с фото, единицы Excel
+OVERVIEW_MAX_SIDE = 1200        # даунскейл кадра перед вставкой
 
 # Пункты протокола ревизии, закрываемые анализом: (лист, ячейка дефекта,
 # ячейка метода исправления, ячейка фото). Остальные пункты остаются шаблонными.
@@ -175,16 +182,19 @@ def collect_photos(frames: list[FrameResult]) -> tuple[list[PhotoSlot], dict[str
 
     for frame in frames:
         for connection in frame.connections:
-            if connection.crop is None:
-                continue
             defects = [d for d, _ in connection.fired]
             if connection.is_missing_bolt:
                 defects.append("missing_bolt")
+            # Пропускаем соединения без дефектов
+            if not defects:
+                continue
             number = next_number(defects)
             caption = f"02.Болтовые соединения. Фото{number:03d}"
             if connection.verdict != "normal":
                 caption += f" — {connection.verdict_ru}"
-            photos.append(PhotoSlot(connection.crop.copy(), caption))
+            # Показываем оригинальную фотографию с выделенным дефектом
+            photo_with_defect = _annotate_single_connection(frame.image, connection)
+            photos.append(PhotoSlot(photo_with_defect, caption))
 
     for frame in frames:
         if not frame.coating:
@@ -215,6 +225,28 @@ def _crop_area(canvas: Image.Image, area: CoatingArea) -> Image.Image:
     box = (max(0, x1 - pad_x), max(0, y1 - pad_y),
            min(canvas.size[0], x2 + pad_x), min(canvas.size[1], y2 + pad_y))
     return canvas.crop(box)
+
+
+def _annotate_single_connection(image: Image.Image, connection: Connection) -> Image.Image:
+    """Создаёт копию изображения с выделением одного соединения."""
+    canvas = image.copy()
+    draw = ImageDraw.Draw(canvas)
+    x1, y1, x2, y2 = connection.box
+
+    # Цвет рамки в зависимости от вердикта
+    if connection.is_missing_bolt:
+        color = COLOR_MISSING_BOLT
+    elif connection.fired:
+        color = COLOR_DEFECT
+    else:
+        color = COLOR_NORMAL
+
+    # Рисуем толстую рамку вокруг дефекта
+    thickness = 5
+    for i in range(thickness):
+        draw.rectangle([x1 - i, y1 - i, x2 + i, y2 + i], outline=color, width=2)
+
+    return _downscale(canvas, OVERVIEW_MAX_SIDE)
 
 
 # --------------------------------------------------------------------------
@@ -361,24 +393,36 @@ def _add_photo_sheets(wb, photos: list[PhotoSlot], meta: ReportMeta) -> None:
         sheet = wb.create_sheet(f"Фото{page_index}")
         _setup_photo_sheet(sheet)
         for slot_index, slot in enumerate(page):
-            # При 1 фото на лист - центрируем в колонке B
-            col = 1  # B (0-based)
-            row = 3  # строка 4
+            # Размещаем фото в сетке 3x2 (3 колонки, 2 ряда)
+            col = (slot_index % 3) * 2 + 1  # колонки B, D, F (1, 3, 5)
+            row = (slot_index // 3) * 4 + 3  # строки 3, 7 (для двух рядов)
             _place_photo(sheet, slot, col, row)
-        sheet.print_area = "A1:C10"
+        sheet.print_area = "A1:H14"
 
 
 def _setup_photo_sheet(sheet) -> None:
     sheet.sheet_view.showGridLines = False
-    for col, width in {"A": 2.5, "B": PHOTO_COLUMN_WIDTH, "C": 2.5}.items():
+    # Настройка ширины колонок для сетки 3x2
+    for col, width in {"A": 2.5, "B": PHOTO_COLUMN_WIDTH, "C": 2.5,
+                       "D": PHOTO_COLUMN_WIDTH, "E": 2.5,
+                       "F": PHOTO_COLUMN_WIDTH, "G": 2.5}.items():
         sheet.column_dimensions[col].width = width
     header = sheet.cell(row=1, column=2, value=COMPANY_HEADER)
     header.font = Font(bold=True, size=11)
     header.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    sheet.merge_cells("B1:B2")
-    # Настройка высоты строк для 1 большого фото
-    for row, height in ((1, 20), (2, 20), (3, 10), (4, 850), (5, 40)):
-        sheet.row_dimensions[row].height = height
+    sheet.merge_cells("B1:F2")
+    # Настройка высоты строк для 6 фото (2 ряда по 3)
+    sheet.row_dimensions[1].height = 20
+    sheet.row_dimensions[2].height = 20
+    # Первый ряд фото
+    sheet.row_dimensions[3].height = 10  # отступ
+    sheet.row_dimensions[4].height = 300  # фото
+    sheet.row_dimensions[5].height = 40   # подпись
+    sheet.row_dimensions[6].height = 10   # отступ
+    # Второй ряд фото
+    sheet.row_dimensions[7].height = 10   # отступ
+    sheet.row_dimensions[8].height = 300  # фото
+    sheet.row_dimensions[9].height = 40   # подпись
     sheet.page_setup.orientation = "portrait"
     sheet.page_setup.paperSize = 9  # A4
     sheet.page_setup.fitToWidth = 1
@@ -405,8 +449,9 @@ def _place_photo(sheet, slot: PhotoSlot, col: int, row: int) -> None:
                               cy=pixels_to_EMU(image.height)))
     sheet.add_image(image)
 
-    caption = sheet.cell(row=row + 1, column=col + 1, value=slot.caption)
-    caption.font = Font(size=10)
+    # Подпись под фото (в следующей строке)
+    caption = sheet.cell(row=row + 2, column=col + 1, value=slot.caption)
+    caption.font = Font(size=9)
     caption.alignment = Alignment(horizontal="center", vertical="top", wrap_text=True)
 
 
