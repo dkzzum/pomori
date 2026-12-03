@@ -1,0 +1,269 @@
+{
+ "heads": [
+  "bolt_corrosion",
+  "nut_corrosion",
+  "missing_lock_nut",
+  "loose_bolt",
+  "insufficient_threads",
+  "any_defect"
+ ],
+ "thresholds": {
+  "single": {
+   "bolt_corrosion": {
+    "balanced": 0.52,
+    "precision": 0.94,
+    "recall": 0.24
+   },
+   "nut_corrosion": {
+    "balanced": 0.38,
+    "precision": 0.96,
+    "recall": 0.04
+   },
+   "missing_lock_nut": {
+    "balanced": 0.12,
+    "precision": 0.37,
+    "recall": 0.04
+   },
+   "loose_bolt": {
+    "balanced": 0.96,
+    "precision": 0.96,
+    "recall": 0.1
+   },
+   "insufficient_threads": {
+    "balanced": 0.53,
+    "precision": 0.9,
+    "recall": 0.36
+   },
+   "any_defect": {
+    "balanced": 0.06,
+    "precision": 0.09,
+    "recall": 0.06
+   }
+  },
+  "ensemble": {
+   "bolt_corrosion": {
+    "balanced": 0.32,
+    "precision": 0.92,
+    "recall": 0.29
+   },
+   "nut_corrosion": {
+    "balanced": 0.53,
+    "precision": 0.86,
+    "recall": 0.07
+   },
+   "missing_lock_nut": {
+    "balanced": 0.25,
+    "precision": 0.43,
+    "recall": 0.1
+   },
+   "loose_bolt": {
+    "balanced": 0.49,
+    "precision": 0.49,
+    "recall": 0.12
+   },
+   "insufficient_threads": {
+    "balanced": 0.57,
+    "precision": 0.81,
+    "recall": 0.45
+   },
+   "any_defect": {
+    "balanced": 0.12,
+    "precision": 0.12,
+    "recall": 0.12
+   }
+  }
+ },
+ "test_metrics": {
+  "single": {
+   "bolt_corrosion": {
+    "n": 202,
+    "balanced": [
+     0.839,
+     0.876
+    ],
+    "precision": [
+     0.938,
+     0.52
+    ],
+    "recall": [
+     0.834,
+     0.97
+    ]
+   },
+   "nut_corrosion": {
+    "n": 150,
+    "balanced": [
+     0.812,
+     0.72
+    ],
+    "precision": [
+     0.851,
+     0.267
+    ],
+    "recall": [
+     0.665,
+     0.9
+    ]
+   },
+   "missing_lock_nut": {
+    "n": 99,
+    "balanced": [
+     0.741,
+     0.869
+    ],
+    "precision": [
+     0.839,
+     0.788
+    ],
+    "recall": [
+     0.61,
+     0.949
+    ]
+   },
+   "loose_bolt": {
+    "n": 7,
+    "balanced": [
+     1.0,
+     0.429
+    ],
+    "precision": [
+     1.0,
+     0.429
+    ],
+    "recall": [
+     0.556,
+     0.714
+    ]
+   },
+   "insufficient_threads": {
+    "n": 21,
+    "balanced": [
+     0.778,
+     0.667
+    ],
+    "precision": [
+     1.0,
+     0.381
+    ],
+    "recall": [
+     0.7,
+     0.667
+    ]
+   },
+   "any_defect": {
+    "n": 367,
+    "balanced": [
+     0.96,
+     0.981
+    ],
+    "precision": [
+     0.962,
+     0.975
+    ],
+    "recall": [
+     0.96,
+     0.981
+    ]
+   }
+  },
+  "ensemble": {
+   "bolt_corrosion": {
+    "n": 202,
+    "balanced": [
+     0.836,
+     0.931
+    ],
+    "precision": [
+     0.902,
+     0.455
+    ],
+    "recall": [
+     0.83,
+     0.941
+    ]
+   },
+   "nut_corrosion": {
+    "n": 150,
+    "balanced": [
+     0.811,
+     0.687
+    ],
+    "precision": [
+     0.829,
+     0.387
+    ],
+    "recall": [
+     0.66,
+     0.88
+    ]
+   },
+   "missing_lock_nut": {
+    "n": 99,
+    "balanced": [
+     0.851,
+     0.869
+    ],
+    "precision": [
+     0.848,
+     0.788
+    ],
+    "recall": [
+     0.738,
+     0.939
+    ]
+   },
+   "loose_bolt": {
+    "n": 7,
+    "balanced": [
+     1.0,
+     0.714
+    ],
+    "precision": [
+     1.0,
+     0.714
+    ],
+    "recall": [
+     0.625,
+     0.714
+    ]
+   },
+   "insufficient_threads": {
+    "n": 21,
+    "balanced": [
+     0.789,
+     0.714
+    ],
+    "precision": [
+     1.0,
+     0.524
+    ],
+    "recall": [
+     0.727,
+     0.762
+    ]
+   },
+   "any_defect": {
+    "n": 367,
+    "balanced": [
+     0.962,
+     0.97
+    ],
+    "precision": [
+     0.962,
+     0.97
+    ],
+    "recall": [
+     0.962,
+     0.97
+    ]
+   }
+  }
+ },
+ "single": [
+  "nov30_base_long_final.pt"
+ ],
+ "ensemble": [
+  "f_dinov2_l.pt",
+  "f_dinov2_b.pt"
+ ]
+}
