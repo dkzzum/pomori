@@ -1,0 +1,178 @@
+{
+  "nov30_mit1536_control": {
+    "precision": 0.6994114992603264,
+    "recall": 0.7716711527456923,
+    "f1": 0.7337666271053285,
+    "iou": 0.5794876701345361,
+    "tp": 6371708,
+    "fp": 2738391,
+    "fn": 1885317,
+    "fold_thresholds": [
+      0.55,
+      0.4,
+      0.4,
+      0.35
+    ],
+    "deployment_threshold": 0.4,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5614,
+      0.546,
+      0.5644,
+      0.6366
+    ]
+  },
+  "dec04_c1536_pvt2b2": {
+    "precision": 0.7110207071753583,
+    "recall": 0.7442943433016128,
+    "f1": 0.7272771488860595,
+    "iou": 0.5714340307864482,
+    "tp": 6145657,
+    "fp": 2497772,
+    "fn": 2111368,
+    "fold_thresholds": [
+      0.4,
+      0.35,
+      0.3,
+      0.4
+    ],
+    "deployment_threshold": 0.35,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5238,
+      0.5515,
+      0.5891,
+      0.6209
+    ]
+  },
+  "dec04_c1536_pvt2b3": {
+    "precision": 0.6910075324478835,
+    "recall": 0.7666391951096188,
+    "f1": 0.7268612462475151,
+    "iou": 0.570920682529806,
+    "tp": 6330159,
+    "fp": 2830608,
+    "fn": 1926866,
+    "fold_thresholds": [
+      0.45,
+      0.35,
+      0.3,
+      0.4
+    ],
+    "deployment_threshold": 0.35,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5433,
+      0.5501,
+      0.562,
+      0.6286
+    ]
+  },
+  "dec04_c1536_pvt2b2_s1": {
+    "precision": 0.6971262374124871,
+    "recall": 0.7547140768012692,
+    "f1": 0.724778034514951,
+    "iou": 0.5683544152560699,
+    "tp": 6231693,
+    "fp": 2707424,
+    "fn": 2025332,
+    "fold_thresholds": [
+      0.55,
+      0.35,
+      0.3,
+      0.35
+    ],
+    "deployment_threshold": 0.4,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5245,
+      0.5461,
+      0.571,
+      0.6412
+    ]
+  },
+  "dec04_c1536_regnety": {
+    "precision": 0.6988815032862511,
+    "recall": 0.7312656798302052,
+    "f1": 0.7147069387749304,
+    "iou": 0.5560653522035758,
+    "tp": 6038079,
+    "fp": 2601553,
+    "fn": 2218946,
+    "fold_thresholds": [
+      0.35,
+      0.3,
+      0.2,
+      0.2
+    ],
+    "deployment_threshold": 0.25,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5164,
+      0.5045,
+      0.582,
+      0.5992
+    ]
+  },
+  "dec04_c1536_convnexts": {
+    "precision": 0.6412479483531031,
+    "recall": 0.7836507701018224,
+    "f1": 0.7053335679858276,
+    "iou": 0.5447994560950402,
+    "tp": 6470624,
+    "fp": 3620050,
+    "fn": 1786401,
+    "fold_thresholds": [
+      0.5,
+      0.45,
+      0.45,
+      0.45
+    ],
+    "deployment_threshold": 0.45,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5263,
+      0.5098,
+      0.5033,
+      0.6376
+    ]
+  },
+  "dec04_c1536_effv2s": {
+    "precision": 0.68901023406507,
+    "recall": 0.705701387606311,
+    "f1": 0.6972559354914944,
+    "iou": 0.5352209651053391,
+    "tp": 5826994,
+    "fp": 2630056,
+    "fn": 2430031,
+    "fold_thresholds": [
+      0.3,
+      0.2,
+      0.15,
+      0.2
+    ],
+    "deployment_threshold": 0.2,
+    "per_fold_iou_at_deployment_threshold": [
+      0.4922,
+      0.4661,
+      0.5739,
+      0.5803
+    ]
+  },
+  "dec04_c1536_caformer": {
+    "precision": 0.6359839798149955,
+    "recall": 0.5606583484971888,
+    "f1": 0.5959503844338718,
+    "iou": 0.42445108622003935,
+    "tp": 4629370,
+    "fp": 2649697,
+    "fn": 3627655,
+    "fold_thresholds": [
+      0.3,
+      0.2,
+      0.1,
+      0.35
+    ],
+    "deployment_threshold": 0.2,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5516,
+      0.5249,
+      0.5526,
+      0.0
+    ]
+  }
+}

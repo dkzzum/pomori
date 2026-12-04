@@ -1,0 +1,71 @@
+{
+  "single": {
+    "kind": "rfdetr",
+    "file": "bolts_final.pth",
+    "size": "medium",
+    "resolution": 1600
+  },
+  "ensemble": [
+    {
+      "kind": "rfdetr",
+      "file": "bolts_final.pth",
+      "size": "medium",
+      "resolution": 1600
+    },
+    {
+      "kind": "rfdetr",
+      "file": "l1280.pth",
+      "size": "large",
+      "resolution": 1280
+    },
+    {
+      "kind": "dfine",
+      "file": "dfine_l1280",
+      "resolution": 1280
+    }
+  ],
+  "wbf_iou": 0.6,
+  "thresholds": {
+    "single": {
+      "balanced": 0.53,
+      "precision": 0.82,
+      "recall": 0.38
+    },
+    "ensemble": {
+      "balanced": 0.57,
+      "precision": 0.74,
+      "recall": 0.37
+    }
+  },
+  "test_metrics": {
+    "note": "точность/полнота по классу «болтовое соединение» при IoU 0,5 на 181 фото с 15 площадок, не участвовавших в обучении; пороги выбраны на valid",
+    "single": {
+      "balanced": [
+        0.89,
+        0.802
+      ],
+      "precision": [
+        0.95,
+        0.69
+      ],
+      "recall": [
+        0.841,
+        0.853
+      ]
+    },
+    "ensemble": {
+      "balanced": [
+        0.919,
+        0.798
+      ],
+      "precision": [
+        0.947,
+        0.683
+      ],
+      "recall": [
+        0.827,
+        0.878
+      ]
+    }
+  }
+}

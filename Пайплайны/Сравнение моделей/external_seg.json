@@ -1,0 +1,156 @@
+{
+  "nov30_mit1536_control": {
+    "precision": 0.6994114992603264,
+    "recall": 0.7716711527456923,
+    "f1": 0.7337666271053285,
+    "iou": 0.5794876701345361,
+    "tp": 6371708,
+    "fp": 2738391,
+    "fn": 1885317,
+    "fold_thresholds": [
+      0.55,
+      0.4,
+      0.4,
+      0.35
+    ],
+    "deployment_threshold": 0.4,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5614,
+      0.546,
+      0.5644,
+      0.6366
+    ]
+  },
+  "dec03_mit1536_dacl30": {
+    "precision": 0.683528176208009,
+    "recall": 0.7791622285266182,
+    "f1": 0.7282188155621244,
+    "iou": 0.5725975698280168,
+    "tp": 6433562,
+    "fp": 2978723,
+    "fn": 1823463,
+    "fold_thresholds": [
+      0.45,
+      0.45,
+      0.35,
+      0.45
+    ],
+    "deployment_threshold": 0.4,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5406,
+      0.5372,
+      0.5608,
+      0.6477
+    ]
+  },
+  "dec03_mit1536_daclmetal30": {
+    "precision": 0.692452723806816,
+    "recall": 0.7645153066631142,
+    "f1": 0.7267018842137902,
+    "iou": 0.5707240709808805,
+    "tp": 6312622,
+    "fp": 2803700,
+    "fn": 1944403,
+    "fold_thresholds": [
+      0.45,
+      0.4,
+      0.35,
+      0.35
+    ],
+    "deployment_threshold": 0.4,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5425,
+      0.5362,
+      0.5481,
+      0.6488
+    ]
+  },
+  "dec03_mit1536_dacl15": {
+    "precision": 0.6870128464085559,
+    "recall": 0.7654394894044768,
+    "f1": 0.7241088046788388,
+    "iou": 0.5675317827525016,
+    "tp": 6320253,
+    "fp": 2879361,
+    "fn": 1936772,
+    "fold_thresholds": [
+      0.6,
+      0.55,
+      0.45,
+      0.55
+    ],
+    "deployment_threshold": 0.55,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5263,
+      0.5401,
+      0.5631,
+      0.6414
+    ]
+  },
+  "dec03_mit1536_siftspall30": {
+    "precision": 0.6844845417009449,
+    "recall": 0.7666210287603586,
+    "f1": 0.72322821193847,
+    "iou": 0.5664506521063701,
+    "tp": 6330009,
+    "fp": 2917839,
+    "fn": 1927016,
+    "fold_thresholds": [
+      0.6,
+      0.45,
+      0.3,
+      0.35
+    ],
+    "deployment_threshold": 0.45,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5286,
+      0.5359,
+      0.5709,
+      0.6434
+    ]
+  },
+  "dec03_mit1536_sift30": {
+    "precision": 0.6862853806073604,
+    "recall": 0.7572280573208874,
+    "f1": 0.7200134503366759,
+    "iou": 0.5625164190405451,
+    "tp": 6252451,
+    "fp": 2858119,
+    "fn": 2004574,
+    "fold_thresholds": [
+      0.5,
+      0.4,
+      0.35,
+      0.45
+    ],
+    "deployment_threshold": 0.4,
+    "per_fold_iou_at_deployment_threshold": [
+      0.5187,
+      0.5382,
+      0.5714,
+      0.6199
+    ]
+  },
+  "dec03_mit1536_mav15": {
+    "precision": 0.6787401422076311,
+    "recall": 0.754363829587533,
+    "f1": 0.7145566868106047,
+    "iou": 0.5558834679669169,
+    "tp": 6228801,
+    "fp": 2948203,
+    "fn": 2028224,
+    "fold_thresholds": [
+      0.6,
+      0.5,
+      0.3,
+      0.45
+    ],
+    "deployment_threshold": 0.45,
+    "per_fold_iou_at_deployment_threshold": [
+      0.4999,
+      0.5259,
+      0.5596,
+      0.6482
+    ]
+  }
+}

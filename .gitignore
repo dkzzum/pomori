@@ -1,59 +1,36 @@
 # macOS
 .DS_Store
+._*
 
-# IDE и локальные AI-инструменты
-.idea/
-.claude/
-.agents/
-
-# Python
+# Python и окружения
 __pycache__/
 *.py[cod]
-*$py.class
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-
-# Виртуальные окружения
 .venv/
-venv/
-env/
 
-# Локальный конфиг ultralytics (создаётся при запуске приложения)
-.ultralytics/
+# Секреты
+.env
+.env.*
 
-# Локальные настройки Streamlit и секреты
-.streamlit/secrets.toml
-
-# Датасеты и обученные веса
-# Все датасеты игнорируются, кроме небольшого набора для тестирования.
-datasets+model/*
-/datasets/*
-!/datasets/for_test/
-!/datasets/for_test/**
-/weights/
-/colab_weights/
-*.engine
-
-# Артефакты обучения и инференса
-/outputs/
+# Данные, веса и результаты: хранятся локально и в томе Modal pomorkom-defects
+Датасеты/*
+!Датасеты/README.md
+!Датасеты/Открытые наборы/
+Датасеты/Открытые наборы/*
+!Датасеты/Открытые наборы/README.md
 /runs/
-wandb/
-mlruns/
-
-# Временные файлы и архивы
-*.tmp
-*.log
-*.zip
-*.tar
-*.tar.gz
-
-# Jupyter
-.ipynb_checkpoints/
-
-# Локальные медиафайлы, загруженные для проверки
-/project/uploads/
-/project/results/
-
+/predictions/
+/models/
+bolts/data/
+bolts/data_pl/
+bolts/runs/
+bolts/models/*
+!bolts/models/bolts.json
+cls/data/
+cls/runs/
+cls/models/*
+!cls/models/cls.json
+*.pt
+*.pth
+*.onnx
+*.safetensors
+.idea/
