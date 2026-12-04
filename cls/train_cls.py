@@ -13,14 +13,21 @@ DEFECTS = ["bolt_corrosion", "nut_corrosion", "missing_lock_nut", "loose_bolt", 
 HEADS = DEFECTS + ["any_defect"]
 
 
+FOLDERS = {"staged": "staged_crops", "ext": "ext_crops"}
+
+
 def read_index(root):
-    with open(os.path.join(root, "index.csv"), encoding="utf-8-sig") as f:
-        rows = list(csv.DictReader(f, delimiter=";"))
+    """Вырезки из index.csv и, если есть, внешние из ext_crops/index.csv (part=ext). Метка -1 — признак неизвестен."""
+    rows = []
+    for path in (os.path.join(root, "index.csv"), os.path.join(root, "ext_crops", "index.csv")):
+        if os.path.exists(path):
+            with open(path, encoding="utf-8-sig") as f:
+                rows += list(csv.DictReader(f, delimiter=";"))
     for r in rows:
         r["y"] = [int(r[d]) for d in DEFECTS]
-        r["y"].append(int(any(r["y"])))
+        r["y"].append(1 if 1 in r["y"] else -1 if -1 in r["y"] else 0)
         r["fold"] = int(r["fold"])
-        r["img"] = os.path.join(root, "staged_crops" if r["part"] == "staged" else "img", r["file"])
+        r["img"] = os.path.join(root, FOLDERS.get(r["part"], "img"), r["file"])
     return [r for r in rows if os.path.exists(r["img"])]
 
 
@@ -61,10 +68,10 @@ class Crops(Dataset):
         return self.to(img), torch.tensor(r["y"], dtype=torch.float32), i
 
 
-def build(name, pretrained=True, drop_path=0.1):
+def build(name, pretrained=True, drop_path=0.1, img_size=224):
     import timm
 
-    kw = {"img_size": 224} if "dinov2" in name or "siglip" in name or "eva02" in name else {}
+    kw = {"img_size": img_size} if "dinov2" in name or "siglip" in name or "eva02" in name else {}
     try:
         model = timm.create_model(name, pretrained=pretrained, num_classes=len(HEADS), drop_path_rate=drop_path, **kw)
     except TypeError:
@@ -90,24 +97,25 @@ def predict(model, rows, size, mean, std, dev, batch=64, workers=2, tta=True):
 def fit(name, train_rows, cfg, dev):
     """Дообучить сеть целиком: шесть независимых выходов «есть дефект: да/нет», потери — взвешенная BCE."""
     cfg = {"epochs": 15, "batch": 32, "lr": 5e-5, "wd": 0.05, "warmup": 1, "workers": 2, "seed": 0, "ema": 0.998, "layer_decay": None,
-           "staged": True, "staged_share": 0.1, "heads": None, **cfg}
+           "staged": True, "staged_share": 0.1, "ext": False, "ext_share": 0.1, "heads": None, **cfg}
     heads = cfg["heads"] or list(range(len(HEADS)))  # heads=[k] — отдельная модель только под один дефект
-    if not cfg["staged"]:
-        train_rows = [r for r in train_rows if r["part"] != "staged"]
+    train_rows = [r for r in train_rows if cfg.get(r["part"], True)]  # staged=False / ext=False убирают эти вырезки
     torch.manual_seed(cfg["seed"])
     np.random.seed(cfg["seed"])
-    model, size, mean, std = build(name)
+    model, size, mean, std = build(name, img_size=cfg.get("img_size", 224))
     model = model.to(dev)
     ema = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(cfg["ema"]))
     y = np.array([r["y"] for r in train_rows], np.float32)
-    pos = y.mean(0).clip(1e-3, 1 - 1e-3)
+    pos = ((y == 1).sum(0) / np.maximum(1, (y >= 0).sum(0))).clip(1e-3, 1 - 1e-3)
     pos_weight = torch.tensor(np.sqrt((1 - pos) / pos), device=dev)  # смягчённое выравнивание редких дефектов
-    # постановочные фото все одного класса и с одного стола: не даём им занять больше десятой части каждой эпохи
-    w = np.array([1.0 if r["part"] != "staged" else 0 for r in train_rows])
-    n_st = int((w == 0).sum())
-    if n_st:
-        w[w == 0] = cfg["staged_share"] * w.sum() / (1 - cfg["staged_share"]) / n_st
-    sampler = torch.utils.data.WeightedRandomSampler(torch.tensor(w / w.sum()), num_samples=int((w > 0).sum()), replacement=True)
+    # постановочные фото все одного класса и с одного стола, внешние — с чужих объектов: каждой группе — своя доля эпохи
+    part = np.array([r["part"] for r in train_rows])
+    shares = {k: cfg[f"{k}_share"] for k in ("staged", "ext") if (part == k).any()}
+    w = np.ones(len(train_rows))
+    for k, share in shares.items():
+        w[part == k] = share * (~np.isin(part, list(shares))).sum() / (1 - sum(shares.values())) / (part == k).sum()
+    n_epoch = int((part != "ext").sum())  # длина эпохи как без внешних вырезок
+    sampler = torch.utils.data.WeightedRandomSampler(torch.tensor(w / w.sum()), num_samples=n_epoch, replacement=True)
     dl = DataLoader(Crops(train_rows, size, mean, std, train=True), batch_size=cfg["batch"], sampler=sampler, num_workers=cfg["workers"], drop_last=True)
     if cfg["layer_decay"]:  # чем ближе слой ко входу, тем меньше шаг: общие признаки сети почти не меняются
         from timm.optim import create_optimizer_v2
@@ -127,7 +135,9 @@ def fit(name, train_rows, cfg, dev):
             x, t = x.to(dev), t.to(dev)
             with torch.autocast(dev.type, enabled=dev.type == "cuda"):
                 logits = model(x)
-            loss = F.binary_cross_entropy_with_logits(logits.float()[:, heads], t[:, heads], pos_weight=pos_weight[heads])
+            known = (t[:, heads] >= 0).float()
+            loss = (F.binary_cross_entropy_with_logits(logits.float()[:, heads], t[:, heads].clamp(min=0), pos_weight=pos_weight[heads],
+                                                       reduction="none") * known).sum() / known.sum().clamp(min=1)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.step(opt)

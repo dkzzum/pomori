@@ -25,7 +25,7 @@ def main():
     ap = argparse.ArgumentParser(description="Предразметка дефектов (коррозия / повреждение ЛКП) для импорта в CVAT")
     ap.add_argument("images", help="папка с фото")
     ap.add_argument("--out", default=None, help="куда писать результат (по умолчанию predictions/<имя папки>)")
-    ap.add_argument("--model", default=os.path.join(ROOT, "models", "defect_final.pt"))
+    ap.add_argument("--model", default=os.path.join(ROOT, "models", "defect_pvt2b3_3072.pt"))
     ap.add_argument("--thr", type=float, default=None, help="порог вероятности (по умолчанию из модели)")
     ap.add_argument("--min-area", type=int, default=40, help=f"убирать пятна мельче N пикселей (в масштабе {MAX_SIDE}px по длинной стороне)")
     ap.add_argument("--label", default="defect", help="имя метки в задаче CVAT")

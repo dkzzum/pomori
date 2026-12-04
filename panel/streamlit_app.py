@@ -89,6 +89,7 @@ def process(files, opts):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     bar.empty()
+    pipeline.tracking.assign_tracks(results)
     return {"results": results, "videos": videos, "errors": errors, "opts": opts}
 
 
@@ -122,7 +123,7 @@ with st.sidebar:
     cls_mode = st.segmented_control("Классификация дефектов", list(MODES), default="single", format_func=MODES.get, required=True,
                                     help="Одна модель — новая DINOv2 Base. Ансамбль — прежняя пара DINOv2 Large и Base, работает медленнее.")
     cls_profile = st.segmented_control("Порог классификации", list(PROFILES), default="balanced", format_func=PROFILES.get, required=True)
-    coating = st.toggle("Сегментация коррозии и ЛКП", value=False, help="Отдельная модель U-Net с MiT-B2; рабочая длинная сторона до 1536 px.")
+    coating = st.toggle("Сегментация коррозии и ЛКП", value=False, help="Отдельная модель U-Net с PVTv2-B2 (Apache-2.0); рабочая длинная сторона до 1536 px.")
 
     st.header("Видео")
     period = st.number_input("Период нарезки, с", min_value=0.1, max_value=60.0, value=1.0, step=0.5, help="Из каждого такого отрезка видео берётся один кадр.")
@@ -156,6 +157,7 @@ if any(r.cls_mode not in (None, opts["cls_mode"]) for r in results):
     st.warning("Ансамбль классификации не сработал, часть вырезок обработана одной моделью.", icon=":material/warning:")
 
 connections = [c for r in results for c in r.connections]
+unique = pipeline.tracking.unique_rows(results)
 with st.container(horizontal=True):
     st.metric("Кадров обработано", len(results), border=True)
     st.metric("Болтовых соединений", sum(not c.missing for c in connections), border=True)
@@ -163,6 +165,8 @@ with st.container(horizontal=True):
     st.metric("Отсутствие болта", sum(c.missing for c in connections), border=True)
     if run["videos"]:
         st.metric("Смазанных кадров отсеяно", sum(len(v["blurry"]) for v in run["videos"]), border=True)
+        st.metric("Уникальных соединений в видео", len(unique), border=True,
+                  help="Одно соединение на соседних кадрах считается один раз: кадры совмещаются по ключевым точкам.")
 
 for v in run["videos"]:
     with st.expander(f"{v['name']}: {v['duration']:.1f} с, кадров взято {len(v['frames_table']) - len(v['blurry'])}, отсеяно {len(v['blurry'])}",
@@ -198,6 +202,17 @@ else:
 with st.container(horizontal=True):
     st.download_button("Таблица CSV", lambda: table_csv(table), "соединения.csv", "text/csv", icon=":material/download:", on_click="ignore")
     st.download_button("Архив с кадрами", lambda: archive(results, table), "результат.zip", "application/zip", icon=":material/folder_zip:", on_click="ignore")
+    st.download_button("Архив для CVAT", lambda: pipeline.cvat_archive(results), "cvat_предразметка.zip", "application/zip",
+                       icon=":material/upload_file:", on_click="ignore",
+                       help="Кадры и разметка в формате «CVAT for images 1.1»; порядок импорта — в README.txt внутри архива.")
+if unique:
+    st.subheader("Уникальные соединения в видео")
+    utable = pd.DataFrame([{k: v for k, v in u.items() if not k.startswith("_")} for u in unique])
+    st.dataframe(utable, hide_index=True, height=240)
+    st.caption("Вердикт взят с кадра, где детектор уверен больше всего. «Кадров с дефектом» показывает, насколько ответ "
+               "классификатора устойчив между кадрами. Если камера резко сместилась, номер может начаться заново.")
+    st.download_button("Уникальные соединения CSV", lambda: table_csv(utable), "уникальные_соединения.csv", "text/csv",
+                       icon=":material/download:", on_click="ignore")
 
 st.subheader("Кадры")
 only_defects = st.toggle("Только кадры с дефектами", value=False, key="only_defect_frames")

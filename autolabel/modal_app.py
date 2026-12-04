@@ -72,27 +72,49 @@ def prepare(max_side, scene="scene"):
     return cache, meta
 
 
-def prepare_ext(share, n_own):
+# ext_set -> (архив в томе, папка в архиве, файл со списком имён, «prefix:…» или None = все фото папки); dacl_*, sift, mavecodd собирает
+# modal_ext.py. Несколько наборов — через «+» (например "sift+mavecodd"): доля share делится между всеми их фото поровну.
+EXT_SETS = {"ext": ("extra.tar", "ext", None), "dacl_rust": ("ext_dacl.tar", "ext_dacl", "rust.txt"),
+            "dacl_rust_metal": ("ext_dacl.tar", "ext_dacl", "rust_metal.txt"), "sift": ("ext_sift.tar", "ext_sift", None),
+            "sift_spalling": ("ext_sift.tar", "ext_sift", "prefix:spalling_"), "mavecodd": ("ext_mavecodd.tar", "ext_mavecodd", None)}
+
+
+def prepare_ext(share, n_own, ext_set="ext"):
     """Открытые наборы по коррозии: доля share обучающих фрагментов берётся из них."""
     import tarfile
+    from concurrent.futures import ThreadPoolExecutor
 
     import cv2
     import numpy as np
 
     root = "/tmp/work"
-    if not os.path.exists(f"{root}/ext"):
-        with tarfile.open("/data/extra.tar") as t:
-            t.extractall(root)
-    cache = f"{root}/cache_ext"
-    names = sorted(f[:-4] for f in os.listdir(f"{root}/ext") if f.endswith(".jpg"))
-    if not os.path.exists(f"{cache}/done"):
-        os.makedirs(cache, exist_ok=True)
-        for n in names:
-            np.save(f"{cache}/{n}.npy", cv2.imread(f"{root}/ext/{n}.jpg")[..., ::-1])
-            np.save(f"{cache}/{n}_mc.npy", cv2.imread(f"{root}/ext/{n}.png", cv2.IMREAD_GRAYSCALE))
-        open(f"{cache}/done", "w").close()
-    w = share / (1 - share) * n_own / len(names)
-    return [{"i": n, "cache": cache, "w": w} for n in names]
+    picked = []
+    for key in ext_set.split("+"):
+        archive, folder, listing = EXT_SETS[key]
+        if not os.path.exists(f"{root}/{folder}"):
+            with tarfile.open(f"/data/{archive}") as t:
+                t.extractall(root)
+        if listing and not listing.startswith("prefix:"):
+            with open(f"{root}/{folder}/{listing}", encoding="utf-8") as f:
+                names = f.read().split()
+        else:
+            prefix = listing[len("prefix:"):] if listing else ""
+            names = sorted(f[:-4] for f in os.listdir(f"{root}/{folder}") if f.endswith(".jpg") and f.startswith(prefix))
+        picked += [(folder, n) for n in names]
+
+    def one(item):
+        folder, n = item
+        cache = f"{root}/cache_{folder}"
+        if not os.path.exists(f"{cache}/{n}_mc.npy"):
+            np.save(f"{cache}/{n}.npy", cv2.imread(f"{root}/{folder}/{n}.jpg")[..., ::-1])
+            np.save(f"{cache}/{n}_mc.npy", cv2.imread(f"{root}/{folder}/{n}.png", cv2.IMREAD_GRAYSCALE))
+
+    for folder in {f for f, _ in picked}:
+        os.makedirs(f"{root}/cache_{folder}", exist_ok=True)
+    with ThreadPoolExecutor(CPU) as ex:
+        list(ex.map(one, picked))
+    w = share / (1 - share) * n_own / len(picked)
+    return [{"i": n, "cache": f"{root}/cache_{folder}", "w": w} for folder, n in picked]
 
 
 @app.function(image=image, gpu=[GPU, "A10", "T4"], cpu=CPU, memory=MEM_GIB * 1024, timeout=2700, volumes={"/data": vol}, retries=0)
@@ -114,7 +136,7 @@ def train_remote(job: dict) -> dict:
     items = [m for m in meta if m["i"] not in val_ids]
     n_own = len(items)
     if cfg.get("ext_share"):
-        items = items + prepare_ext(cfg["ext_share"], n_own)
+        items = items + prepare_ext(cfg["ext_share"], n_own, cfg.get("ext_set", "ext"))
     gpu_name = torch.cuda.get_device_name(0)
     gpu = next((k for k in ("L4", "A10", "T4") if k in gpu_name), GPU)
     print(f"{job['name']} fold={job['fold']} train={n_own}+{len(items) - n_own} val={len(val)} prep={t_prep:.0f}s gpu={gpu_name}", flush=True)

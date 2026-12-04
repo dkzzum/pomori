@@ -14,6 +14,9 @@ __pycache__/
 # Данные, веса и результаты: хранятся локально и в томе Modal pomorkom-defects
 Датасеты/*
 !Датасеты/README.md
+!Датасеты/Открытые наборы/
+Датасеты/Открытые наборы/*
+!Датасеты/Открытые наборы/README.md
 /runs/
 /predictions/
 /models/
@@ -30,3 +33,4 @@ cls/models/*
 *.pth
 *.onnx
 *.safetensors
+.idea/

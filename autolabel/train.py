@@ -13,12 +13,14 @@ from common import DEFAULT_CFG, IMAGES, LABELS, MAX_SIDE, build_cache, build_mod
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRAIN_CFG = {**DEFAULT_CFG, "crop": 512, "scale": [0.5, 1.5], "epochs": 30, "crops": 400, "batch": 8, "lr": 3e-4,
-             "workers": 6, "amp": True, "seed": 0}
+             "workers": 6, "amp": True, "seed": 0, "aug": []}
+# Дополнительные искажения кадра (по умолчанию выключены): "photo" — сжатие JPEG, шум, смаз в движении;
+# "color" — сдвиг оттенка и сильнее насыщенность. В cfg: {"aug": ["photo", "color"]}.
 
 
 class Crops(Dataset):
-    def __init__(self, cache, items, n, suffix, crop=512, scale=(0.5, 1.5)):
-        self.cache, self.items, self.n, self.suffix, self.crop, self.scale = cache, items, n, suffix, crop, scale
+    def __init__(self, cache, items, n, suffix, crop=512, scale=(0.5, 1.5), aug=()):
+        self.cache, self.items, self.n, self.suffix, self.crop, self.scale, self.aug = cache, items, n, suffix, crop, scale, set(aug)
         self.pos = {}
         p = np.array([m.get("w", 1.0) for m in items], np.float64)
         self.p = p / p.sum()
@@ -62,13 +64,29 @@ class Crops(Dataset):
         if rng.random() < 0.25:
             k = int(rng.integers(1, 4))
             a, b = np.rot90(a, k), np.rot90(b, k)
+        if "color" in self.aug and rng.random() < 0.5:  # сдвиг оттенка до ±12°: рыжая коррозия на краске разного цвета
+            hsv = cv2.cvtColor(np.ascontiguousarray(a), cv2.COLOR_RGB2HSV)
+            hsv[..., 0] = ((hsv[..., 0].astype(np.int16) + int(rng.integers(-6, 7))) % 180).astype(np.uint8)
+            a = cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
         a = a.astype(np.float32)
         a = (a - 127.5) * rng.uniform(0.8, 1.25) + 127.5 + rng.uniform(-25, 25)
         g = a.mean(2, keepdims=True)
-        a = g + (a - g) * rng.uniform(0.85, 1.15)
+        a = g + (a - g) * (rng.uniform(0.7, 1.3) if "color" in self.aug else rng.uniform(0.85, 1.15))
         a = np.clip(a, 0, 255)
         if rng.random() < 0.15:
             a = cv2.GaussianBlur(a, (0, 0), rng.uniform(0.5, 1.5))
+        if "photo" in self.aug:
+            if rng.random() < 0.15:  # смаз в движении: съёмка с рук и кадры видео
+                n = int(rng.integers(5, 16))
+                k = np.zeros((n, n), np.float32)
+                k[n // 2] = 1
+                k = cv2.warpAffine(k, cv2.getRotationMatrix2D(((n - 1) / 2, (n - 1) / 2), float(rng.uniform(0, 180)), 1.0), (n, n))
+                a = cv2.filter2D(a, -1, k / max(k.sum(), 1e-6))
+            if rng.random() < 0.3:  # шум матрицы
+                a = np.clip(a + rng.normal(0, rng.uniform(2, 8), a.shape), 0, 255)
+            if rng.random() < 0.3:  # пережатые фото из отчётов и мессенджеров
+                ok, buf = cv2.imencode(".jpg", np.ascontiguousarray(a.astype(np.uint8)), [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(30, 91))])
+                a = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED).astype(np.float32)
         return to_tensor(np.ascontiguousarray(a)), torch.from_numpy(np.ascontiguousarray(b)).float()[None]
 
 
@@ -92,7 +110,7 @@ def fit(cache, items, suffix, cfg, init=None):
     model = model.to(dev)
     amp = dev.type in ("mps", "cuda") and cfg["amp"]
     scaler = torch.amp.GradScaler("cuda", enabled=amp and dev.type == "cuda")
-    dl = DataLoader(Crops(cache, items, cfg["crops"], suffix, cfg["crop"], cfg["scale"]), batch_size=cfg["batch"],
+    dl = DataLoader(Crops(cache, items, cfg["crops"], suffix, cfg["crop"], cfg["scale"], cfg["aug"]), batch_size=cfg["batch"],
                     num_workers=cfg["workers"], drop_last=True, persistent_workers=cfg["workers"] > 0)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=cfg["lr"], total_steps=cfg["epochs"] * len(dl), pct_start=0.1)

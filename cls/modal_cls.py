@@ -1,6 +1,7 @@
-"""Классификация дефектов болтовых соединений в Modal (GPU T4 — самый дешёвый).
+"""Классификация дефектов болтовых соединений в Modal (по умолчанию GPU T4 — самый дешёвый; --gpu L4 быстрее).
 
     modal run modal_cls.py::crop      # вырезать болты с постановочных фото детектором
+    modal run modal_cls.py::ext       # внешние вырезки ослабленных болтов (SDNET 2025) в том; в обучение — cfg {"ext": true}
     modal run modal_cls.py::probe     # сравнить сети-основы без дообучения (линейная проба, 5 фолдов по площадкам)
     modal run modal_cls.py::cv --name convnext --model convnext_tiny.in12k_ft_in1k
     modal run modal_cls.py::final --name convnext --model convnext_tiny.in12k_ft_in1k
@@ -14,7 +15,7 @@ import time
 import modal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PRICE = {"T4": 0.000164, "cpu": 0.0000131, "mem": 0.00000222}
+PRICE = {"T4": 0.000164, "L4": 0.000222, "A10": 0.000306, "cpu": 0.0000131, "mem": 0.00000222}
 CPU, MEM_GIB = 2, 8
 
 app = modal.App("pomorkom-cls")
@@ -36,8 +37,9 @@ def data_root():
     if not os.path.exists(root):
         with tarfile.open("/data/cls.tar") as t:
             t.extractall("/tmp/cls")
-    if os.path.exists("/data/cls_staged") and not os.path.exists(f"{root}/staged_crops"):
-        os.symlink("/data/cls_staged", f"{root}/staged_crops")
+    for src, dst in (("/data/cls_staged", "staged_crops"), ("/data/cls_ext", "ext_crops")):
+        if os.path.exists(src) and not os.path.exists(f"{root}/{dst}"):
+            os.symlink(src, f"{root}/{dst}")
     return root
 
 
@@ -70,6 +72,66 @@ def crop_staged() -> dict:
         out[name] = {"png": buf.getvalue(), "score": round(s, 3), "n_boxes": len(boxes), "size": crop.size}
     vol.commit()
     return {"crops": out, "skipped": skipped, "seconds": round(time.time() - t0)}
+
+
+SDNET_URL = "https://data.mendeley.com/public-files/datasets/cxnj6cp4rb/files/8227ae89-9e21-4880-ae64-f150c10180df/file_downloaded"
+
+
+@app.function(image=modal.Image.debian_slim(python_version="3.12").apt_install("curl").pip_install("pillow==13.0.0"), cpu=CPU,
+              memory=MEM_GIB * 1024, volumes={"/data": vol}, timeout=1800, retries=0)
+def build_ext() -> dict:
+    """Внешние вырезки ослабленных болтов из SDNET 2025 (CC BY 4.0) -> /data/cls_ext: png и index.csv (part=ext).
+
+    Рамки Loosen.csv заданы на кадрах 640×640; рамка расширяется на 25% с каждой стороны, почти совпадающие
+    рамки (IoU > 0,8) считаются одной. Известен только признак loose_bolt = 1; остальные = -1 (не учитываются).
+    """
+    t0 = time.time()
+    import csv
+    import io
+    import subprocess
+    import zipfile
+
+    from PIL import Image
+
+    subprocess.run(f"curl -sL --retry 5 -o /tmp/sdnet.zip '{SDNET_URL}'", shell=True, check=True)
+    z = zipfile.ZipFile("/tmp/sdnet.zip")
+    names = z.namelist()
+    base = "Dataset/Defected/Annotated Loosen bolt & nuts/"
+    images = {os.path.basename(n): n for n in names if n.startswith(base + "Resized images 640-640/") and n.lower().endswith(".jpg")}
+    boxes = {}
+    for r in csv.DictReader(io.TextIOWrapper(z.open(base + "Annotated File/Loosen.csv"), encoding="utf-8")):
+        boxes.setdefault(r["image_name"], []).append([float(r[k]) for k in ("bbox_x", "bbox_y", "bbox_width", "bbox_height")])
+
+    def iou(a, b):
+        ix = max(0.0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+        iy = max(0.0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+        return ix * iy / (a[2] * a[3] + b[2] * b[3] - ix * iy + 1e-9)
+
+    out = "/data/cls_ext"
+    os.makedirs(out, exist_ok=True)
+    rows, skipped = [], 0
+    for img_name, bs in sorted(boxes.items()):
+        if img_name not in images:
+            skipped += len(bs)
+            continue
+        img = Image.open(io.BytesIO(z.read(images[img_name]))).convert("RGB")
+        kept = []
+        for b in bs:
+            if b[2] >= 8 and b[3] >= 8 and all(iou(b, k) <= 0.8 for k in kept):
+                kept.append(b)
+        for j, (x, y, w, h) in enumerate(kept):
+            crop = img.crop((max(0, int(x - 0.25 * w)), max(0, int(y - 0.25 * h)), min(img.width, int(x + 1.25 * w) + 1), min(img.height, int(y + 1.25 * h) + 1)))
+            name = f"sdnet_{os.path.splitext(img_name)[0]}_{j}.png"
+            crop.save(f"{out}/{name}")
+            rows.append({"file": name, "source": f"SDNET2025/{img_name}", "site": "SDNET2025", "part": "ext", "fold": -1,
+                         "width": crop.width, "height": crop.height, "normal": 0, "conflict": 0, "bolt_corrosion": -1, "nut_corrosion": -1,
+                         "missing_lock_nut": -1, "loose_bolt": 1, "insufficient_threads": -1})
+    with open(f"{out}/index.csv", "w", newline="", encoding="utf-8-sig") as f:
+        wr = csv.DictWriter(f, fieldnames=list(rows[0]), delimiter=";")
+        wr.writeheader()
+        wr.writerows(rows)
+    vol.commit()
+    return {"crops": len(rows), "images": len({r["source"] for r in rows}), "skipped_boxes": skipped, "seconds": round(time.time() - t0)}
 
 
 @app.function(timeout=3600, **common)
@@ -166,12 +228,19 @@ def train_remote(job: dict) -> dict:
     return out
 
 
-def ledger(name, seconds):
-    usd = (seconds + 60) * (PRICE["T4"] + CPU * PRICE["cpu"] + MEM_GIB * PRICE["mem"])
+def ledger(name, seconds, gpu="T4"):
+    usd = (seconds + 60) * (PRICE[gpu] + CPU * PRICE["cpu"] + MEM_GIB * PRICE["mem"])
     os.makedirs(os.path.join(HERE, "runs"), exist_ok=True)
     with open(os.path.join(HERE, "runs", "ledger.jsonl"), "a", encoding="utf-8") as f:
-        f.write(json.dumps({"name": name, "seconds": seconds, "usd_est": round(usd, 3), "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
+        f.write(json.dumps({"name": name, "seconds": seconds, "gpu": gpu, "usd_est": round(usd, 3), "at": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
     print(f"{name}: {seconds} с, около {usd:.2f} $")
+
+
+@app.local_entrypoint()
+def ext():
+    res = build_ext.remote()
+    print(res)
+    ledger("build_ext", res["seconds"])
 
 
 @app.local_entrypoint()
@@ -214,10 +283,10 @@ def probe(backbones: str = ""):
 
 
 @app.local_entrypoint()
-def cv(name: str, model: str, cfg: str = "{}", timeout: int = 7200):
+def cv(name: str, model: str, cfg: str = "{}", timeout: int = 7200, gpu: str = "T4"):
     import numpy as np
 
-    res = train_remote.with_options(timeout=timeout).remote(
+    res = train_remote.with_options(timeout=timeout, gpu=gpu).remote(
         {"name": name, "model": model, "cfg": json.loads(cfg), "mode": "cv"}
     )
     out = os.path.join(HERE, "runs", name)
@@ -225,17 +294,17 @@ def cv(name: str, model: str, cfg: str = "{}", timeout: int = 7200):
     np.savez(os.path.join(out, "oof.npz"), ids=np.array(res["ids"]), oof=res["oof"])
     with open(os.path.join(out, "cfg.json"), "w") as f:
         json.dump({"model": model, "cfg": json.loads(cfg), "seconds": res["seconds"]}, f)
-    ledger(f"cv:{name}", res["seconds"])
+    ledger(f"cv:{name}", res["seconds"], gpu)
 
 
 @app.local_entrypoint()
-def final(name: str, model: str, cfg: str = "{}", timeout: int = 7200):
+def final(name: str, model: str, cfg: str = "{}", timeout: int = 7200, gpu: str = "T4"):
     import numpy as np
 
-    res = train_remote.with_options(timeout=timeout).remote(
+    res = train_remote.with_options(timeout=timeout, gpu=gpu).remote(
         {"name": name, "model": model, "cfg": json.loads(cfg), "mode": "final"}
     )
     out = os.path.join(HERE, "runs", name)
     os.makedirs(out, exist_ok=True)
     np.savez(os.path.join(out, "test.npz"), ids=np.array(res["test_ids"]), test=res["test"])
-    ledger(f"final:{name}", res["seconds"])
+    ledger(f"final:{name}", res["seconds"], gpu)

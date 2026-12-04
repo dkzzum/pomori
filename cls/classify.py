@@ -27,7 +27,7 @@ RU = {"bolt_corrosion": "коррозия болта", "nut_corrosion": "кор�
 class Net:
     def __init__(self, path, dev):
         ck = torch.load(path, map_location="cpu", weights_only=True)
-        self.model, self.size, _, _ = build(ck["model"], pretrained=False)
+        self.model, self.size, _, _ = build(ck["model"], pretrained=False, img_size=ck.get("size", 224))
         self.model.load_state_dict(ck["state_dict"])
         self.model = self.model.to(dev).eval()
         self.mean = torch.tensor(ck["mean"], device=dev).view(1, 3, 1, 1)
