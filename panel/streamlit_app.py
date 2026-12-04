@@ -15,6 +15,7 @@ import streamlit as st
 from PIL import Image, ImageOps
 
 import pipeline
+import report
 import video
 
 IMAGE_EXT = ["jpg", "jpeg", "png", "bmp", "webp"]
@@ -142,6 +143,7 @@ if st.button("Обработать", type="primary", icon=":material/play_arrow:
     opts = {"det_mode": det_mode, "det_profile": det_profile, "cls_mode": cls_mode, "cls_profile": cls_profile, "coating": coating,
             "period": float(period), "deblur": deblur, "candidates": int(candidates), "strictness": float(strictness)}
     st.session_state.run = process(files, opts)
+    st.session_state.report = None
     select_frame(0)
 
 run = st.session_state.run
@@ -213,6 +215,27 @@ if unique:
                "классификатора устойчив между кадрами. Если камера резко сместилась, номер может начаться заново.")
     st.download_button("Уникальные соединения CSV", lambda: table_csv(utable), "уникальные_соединения.csv", "text/csv",
                        icon=":material/download:", on_click="ignore")
+
+st.subheader("Технический отчёт оператора")
+st.caption("Шаблон заказчика из «Отчеты/Шаблоны» заполняется тем, что следует из моделей: дефекты болтовых соединений и ЛКП, "
+           "мероприятия, заключение, критические недостатки и фотоматериалы со ссылками на номера фото. Вертикальность, "
+           "оттяжки, заземление, толщину ЛКП и подписи заполняет инженер. Результат — предразметка отчёта для проверки.")
+template_key = st.segmented_control("Оператор", list(report.TEMPLATES), default="mts", required=True,
+                                    format_func=lambda k: report.TEMPLATES[k].title, key="report_template")
+tpl = report.TEMPLATES[template_key]
+with st.form(f"report_form_{template_key}"):
+    cols = st.columns(2)
+    header = {k: cols[i % 2].text_input(label, value=default, key=f"report_{template_key}_{k}") for i, (k, label, default) in enumerate(tpl.fields)}
+    make = st.form_submit_button("Сформировать отчёт", type="primary", icon=":material/description:")
+if make:
+    with st.spinner("Формирование отчёта…"):
+        st.session_state.report = report.generate(template_key, header, results, bool(opts["coating"]))
+if st.session_state.get("report"):
+    data, preview, n_photos, fname = st.session_state.report
+    st.dataframe(pd.DataFrame(preview).drop(columns=["дефект"]) if preview else pd.DataFrame([{"выявлено": "Дефекты не выявлены"}]),
+                 hide_index=True)
+    st.download_button(f"Скачать {fname} ({n_photos} фото)", data, fname,
+                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", icon=":material/download:", on_click="ignore")
 
 st.subheader("Кадры")
 only_defects = st.toggle("Только кадры с дефектами", value=False, key="only_defect_frames")

@@ -150,6 +150,7 @@ CFG='{"arch":"unet","encoder":"mit_b2","max_side":3072,"scale":[0.6,2.4]}'
 - Запуск из корня: `bash start-panel.sh`.
 - Одиночная DINOv2 Base и сегментация `models/defect_mitb2_1536.pt` для панели выбраны в эксперименте от 30.11.2026:
   `Пайплайны/Сравнение моделей/лёгкие_модели_2026-11-30.md`.
+- `report.py` — технический отчёт МТС/Т2 по шаблонам `Отчеты/Шаблоны/` (правка XML, без openpyxl: он теряет EMF/WDP); привязки ячеек — `TEMPLATES`.
 - `tracking.py` — слежение за соединениями между кадрами видео; `pipeline.cvat_archive` — архив «CVAT for images 1.1».
 - `pipeline.py` импортирует `bolts/predict.py`, `cls/classify.py`, `autolabel/common.py` как есть; пороги и
   постобработку менять там, а не в панели.
